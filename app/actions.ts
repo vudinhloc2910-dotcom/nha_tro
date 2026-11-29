@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { checkPassword, clearSession, requireAdmin, setPassword, setSession } from "@/lib/auth";
 import { setSelectedMonth } from "@/lib/month";
-import { all, batch, one, run } from "@/lib/db";
+import { all, batch, getSettings, one, run } from "@/lib/db";
+import { LANDLORD_CYCLES, addMonths as addMonthsClamp, isIsoDate } from "@/lib/landlord-due";
 import { currentHouse, setCurrentHouse } from "@/lib/house";
 import { generateInvoice, generateMonth, saveInvoice } from "@/lib/billing";
 import { addMonths, isWaterMode } from "@/lib/calc";
@@ -172,9 +173,14 @@ export async function saveSettings(f: FormData) {
   const name = str(f, "house_name");
   if (!name) back("/settings", { err: "Nhập tên nhà" });
   await run("UPDATE houses SET name=?, address=? WHERE id=?", name, str(f, "house_address"), house.id);
-  const keys = ["house_phone", "elec_price", "water_mode", "water_price", "bank_code", "bank_account", "bank_holder", "rent_cost_monthly", "manager_salary", "partners", "invoice_note"];
+  const keys = ["house_phone", "elec_price", "water_mode", "water_price", "bank_code", "bank_account", "bank_holder", "rent_cost_monthly", "manager_salary", "partners", "invoice_note", "landlord_cycle", "landlord_due", "landlord_amount"];
+  const lc = str(f, "landlord_cycle"), ld = str(f, "landlord_due");
+  if (lc && !(LANDLORD_CYCLES as readonly number[]).includes(Number(lc))) back("/settings", { err: "Kỳ đóng tiền chủ nhà không hợp lệ" });
+  if (lc && !isIsoDate(ld)) back("/settings", { err: "Chọn ngày hạn đóng tiền chủ nhà tiếp theo" });
   for (const k of keys) {
     let v = str(f, k);
+    if (k === "landlord_amount") v = v ? String(Math.max(0, Number(v.replace(/[^\d]/g, "")) || 0)) : "";
+    if (k === "landlord_due" && !lc) v = "";
     if (k === "water_mode" && v !== "meter" && v !== "person") v = "meter";
     if (k === "bank_account") v = v.replace(/\s+/g, "");
     if (k === "rent_cost_monthly" || k === "manager_salary") v = String(Math.max(0, Number(v.replace(/[^\d]/g, "")) || 0));
@@ -182,6 +188,23 @@ export async function saveSettings(f: FormData) {
   }
   refresh();
   back("/settings", { ok: "Đã lưu cài đặt. Hóa đơn đã tạo cần bấm 'Tính lại' để áp dụng giá mới." });
+}
+/** Bấm "Đã đóng": đẩy hạn đóng tiền chủ nhà sang kỳ sau (cộng 1/3/6/12 tháng) và ghi nhật ký. */
+export async function markLandlordPaid(houseId: number): Promise<{ ok: boolean; error?: string; next?: string }> {
+  await requireAdmin();
+  const hid = Number(houseId);
+  const h = await one<{ id: number; name: string }>("SELECT id, name FROM houses WHERE id=?", hid);
+  if (!h) return { ok: false, error: "Không tìm thấy nhà" };
+  const s = await getSettings(hid);
+  const cycle = Number(s.landlord_cycle);
+  if (!(LANDLORD_CYCLES as readonly number[]).includes(cycle) || !isIsoDate(s.landlord_due ?? "")) return { ok: false, error: "Nhà này chưa cài lịch đóng tiền chủ nhà" };
+  const next = addMonthsClamp(s.landlord_due, cycle);
+  const set = (k: string, v: string) => run("INSERT INTO house_settings(house_id,key,value) VALUES (?,?,?) ON CONFLICT(house_id,key) DO UPDATE SET value=excluded.value", hid, k, v);
+  await set("landlord_due", next);
+  await set("landlord_last_paid", new Date().toISOString().slice(0, 10));
+  await logActivity(hid, "payment", `Đã đóng tiền chủ nhà (hạn ${s.landlord_due.split("-").reverse().join("/")}), hạn kế tiếp ${next.split("-").reverse().join("/")}`);
+  refresh();
+  return { ok: true, next };
 }
 /* ---------- Đồng hồ điện chung của nhà (VD nhà vệ sinh dùng chung một tầng) ---------- */
 /** Lưu cấu hình các đồng hồ chung. parts là chữ dạng "201:2, 202:1" (số phòng:số phần). */

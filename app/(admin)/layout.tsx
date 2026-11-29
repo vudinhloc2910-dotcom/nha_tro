@@ -11,6 +11,8 @@ import { BottomNav } from "../bottom-nav";
 import { TopNav } from "../top-nav";
 import { Logo } from "../logo";
 import { SearchBox } from "../search-box";
+import { LandlordPopup } from "../landlord-popup";
+import { loadLandlordAlerts } from "@/lib/landlord-load";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   await requireAdmin();
@@ -19,6 +21,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const month = await selectedMonth();
   const todos = await houseTodos(house.id);
   const badge = todos.filter((t) => !t.done).length;
+  const alerts = await loadLandlordAlerts();
   return (
     <div>
       <header className="no-print sticky top-0 z-30 border-b border-stone-200 bg-white/95 shadow-[0_1px_0_0_rgba(15,23,42,0.03)] backdrop-blur">
@@ -37,6 +40,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       </header>
       <main className="mx-auto max-w-6xl px-3 pb-28 pt-4 sm:px-4 md:pb-8 md:pt-5">{children}</main>
       <BottomNav logout={logout} badge={badge} />
+      <LandlordPopup alerts={alerts} />
     </div>
   );
 }

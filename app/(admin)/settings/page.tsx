@@ -5,6 +5,7 @@ import { addHouse, deleteService, saveService, saveSettings } from "../../action
 import { Flash } from "../../components";
 import { btnCls, btnDangerCls, btnGhostCls, cardCls, inputCls, labelCls } from "@/lib/ui";
 import { parseSharedMeters } from "@/lib/shared-meters";
+import { LANDLORD_REMIND_DAYS } from "@/lib/landlord-due";
 import { SharedMeterSettings } from "../../shared-meter-settings";
 
 type Svc = { id: number; name: string; type: string; price: number; active: number };
@@ -43,6 +44,21 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <div><label className={labelCls}>Số tài khoản</label><input name="bank_account" defaultValue={s.bank_account} className={inputCls} /></div>
           <div><label className={labelCls}>Tên chủ tài khoản</label><input name="bank_holder" defaultValue={s.bank_holder} className={inputCls} /></div>
           <div><label className={labelCls}>Tiền thuê nhà trả chủ (đ/tháng, quy ra mỗi tháng)</label><MoneyField name="rent_cost_monthly" defaultValue={s.rent_cost_monthly} className={inputCls} /></div>
+          <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 sm:col-span-3">
+            <div className="mb-2 text-sm font-semibold text-amber-900">Lịch đóng tiền chủ nhà (web nhắc trước {LANDLORD_REMIND_DAYS} ngày)</div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className={labelCls}>Đóng mấy tháng một lần</label>
+                <select name="landlord_cycle" defaultValue={s.landlord_cycle ?? ""} className={inputCls}>
+                  <option value="">Chưa cài (không nhắc)</option>
+                  <option value="1">1 tháng/lần</option><option value="3">3 tháng/lần</option><option value="6">6 tháng/lần</option><option value="12">12 tháng/lần</option>
+                </select>
+              </div>
+              <div><label className={labelCls}>Hạn đóng tiếp theo</label><input type="date" name="landlord_due" defaultValue={s.landlord_due ?? ""} className={inputCls} /></div>
+              <div><label className={labelCls}>Số tiền mỗi kỳ (đ, để trống = tiền thuê tháng × số tháng)</label><MoneyField name="landlord_amount" defaultValue={s.landlord_amount ? Number(s.landlord_amount) : undefined} className={inputCls} /></div>
+            </div>
+            {s.landlord_last_paid ? <p className="mt-2 text-xs text-gray-600">Lần đóng gần nhất ghi nhận: {s.landlord_last_paid.split("-").reverse().join("/")}</p> : null}
+          </div>
           <div><label className={labelCls}>Lương quản lý (đ/tháng, 0 = không có)</label><MoneyField name="manager_salary" defaultValue={s.manager_salary} className={inputCls} /></div>
           <div><label className={labelCls}>Chia lãi (VD: Tài:50, Lộc:50)</label><input name="partners" defaultValue={s.partners} className={inputCls} placeholder="Để trống nếu không chia" /></div>
           <div className="sm:col-span-3">

@@ -90,7 +90,7 @@ export function MonthExtras({ month, thu, ledger, roomCosts }: { month: string; 
     { k: "nuoc", label: "Nước", thu: thu.nuoc, chi: num(chi.nuoc) },
     { k: "mang", label: "Mạng", thu: thu.mang, chi: num(chi.mang) },
     { k: "dich_vu", label: "Dịch vụ", thu: thu.dich_vu, chi: num(chi.dich_vu) },
-    { k: "tien_phong", label: "Tiền phòng", thu: thu.tien_phong, chi: rentFixed ? ledger.rentMonthly : num(chi.tien_phong) },
+    { k: "tien_phong", label: "Tiền đóng chủ nhà", thu: thu.tien_phong, chi: rentFixed ? ledger.rentMonthly : num(chi.tien_phong) },
   ];
   const salary = salaryItems || ledger.salaryMonthly;
   const thuTotal = rows.reduce((a, r) => a + r.thu, 0) + newTotal + thu.phat_sinh;
