@@ -3,7 +3,8 @@ import Link from "next/link";
 import { DateVN } from "../../../date-input";
 import { notFound } from "next/navigation";
 import { all, readAll } from "@/lib/db";
-import { currentMonth, dateVN, monthLabel, overdueDate, statusOf, vnd } from "@/lib/format";
+import { currentMonth, dateVN, monthLabel, overdueDate, statusOf, today, vnd } from "@/lib/format";
+import { roomDebt } from "@/lib/room-debt";
 import { loadMonth } from "@/lib/monthdata";
 import { addRoomExtra, addRoomService, addVehicle, checkoutTenant, deleteRoom, deleteService, deleteVehicle, saveRoom, saveRoomWater, saveTenant } from "../../../actions";
 import { WATER_UNIT, computeInvoice, svcUnitLabel } from "@/lib/calc";
@@ -36,6 +37,7 @@ export default async function RoomPage({
     { sql: "SELECT * FROM tenants WHERE room_id=? AND active=1", args: [rid] },
     { sql: "SELECT name, move_in, move_out FROM tenants WHERE room_id=? AND active=0 ORDER BY id DESC", args: [rid] },
     { sql: `SELECT i.id, i.month, i.total, i.due_date, i.period_start, i.locked, i.state, COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id=i.id),0) paid
+            , EXISTS(SELECT 1 FROM invoice_lines l WHERE l.invoice_id=i.id AND l.label='Nợ kỳ trước') carries
             FROM invoices i WHERE i.room_id=? ORDER BY i.month DESC`, args: [rid] },
     { sql: "SELECT id, kind, plate, note FROM vehicles WHERE room_id=? ORDER BY id", args: [rid] },
     { sql: `SELECT f.id, f.kind, f.name, f.mime, f.size, f.created, f.tenant_id, t.name tname FROM room_files f
@@ -54,7 +56,7 @@ export default async function RoomPage({
   const vehicles = vehR as Vehicle[];
   const files = fileR as RoomFile[];
   const stays = allTenR as StayRow[];
-  const debt = invoices.reduce((a, i) => a + Math.max(0, i.total - i.paid), 0);
+  const { debt } = roomDebt(invoices.map((i) => ({ ...i, carriesDebt: !!Number((i as Inv & { carries?: number }).carries) })), today());
   const md = await loadMonth(room.house_id, month);
   const view = md.rooms.find((r) => r.id === room.id);
 
