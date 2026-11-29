@@ -56,7 +56,7 @@ export default async function RoomPage({
   const vehicles = vehR as Vehicle[];
   const files = fileR as RoomFile[];
   const stays = allTenR as StayRow[];
-  const { debt } = roomDebt(invoices.map((i) => ({ ...i, carriesDebt: !!Number((i as Inv & { carries?: number }).carries) })), today());
+  const { debt } = roomDebt(invoices.map((i) => ({ ...i, due_date: overdueDate(i.period_start, i.due_date), carriesDebt: !!Number((i as Inv & { carries?: number }).carries) })), today());
   const md = await loadMonth(room.house_id, month);
   const view = md.rooms.find((r) => r.id === room.id);
 
