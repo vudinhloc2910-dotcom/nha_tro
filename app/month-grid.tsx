@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
-import { applyDueDayToMonth, saveRoomMonth, saveRoomNote, saveRoomProfile, setInvoiceSent, type RoomMonthInput, type SaveResult } from "./actions";
+import { applyDueDayToMonth, saveRoomMonth, saveRoomNote, saveRoomProfile, recalcRoomInvoice, setInvoiceSent, type RoomMonthInput, type SaveResult } from "./actions";
 import { StatusBadge } from "./components";
 import { CopyButton } from "./copy-button";
 import { DateVN } from "./date-input";
@@ -140,6 +140,23 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
       {(st === "unpaid" || st === "overdue") && sent[id] && <button type="button" onClick={() => markSent(id, false)} className="text-[11px] text-gray-500 underline hover:text-gray-800">bỏ đánh dấu</button>}
     </>
   );
+  // Hóa đơn đã lưu khác số tính trực tiếp (VD vừa đổi cách thu nước): báo để bấm Tính lại
+  const [recalcBusy, setRecalcBusy] = useState<Record<number, boolean>>({});
+  async function recalc(id: number) {
+    setRecalcBusy((p) => ({ ...p, [id]: true }));
+    try { await recalcRoomInvoice(id, month); router.refresh(); } catch { /* giữ nguyên cảnh báo */ }
+    setRecalcBusy((p) => ({ ...p, [id]: false }));
+  }
+  const staleNote = (r: RoomView) => {
+    const inv = invs[r.id];
+    if (!inv || inv.locked || dirty(r) || inv.total === calc(r).total) return null;
+    return (
+      <div className="mb-1 rounded-md border border-orange-300 bg-orange-50 px-1.5 py-1 text-[11px] leading-snug text-orange-900">
+        Hóa đơn cũ ({vnd(inv.total)}), số đúng {vnd(calc(r).total)}.{" "}
+        <button type="button" disabled={recalcBusy[r.id]} onClick={() => void recalc(r.id)} className="font-semibold underline disabled:opacity-60">{recalcBusy[r.id] ? "Đang tính…" : "Tính lại"}</button>
+      </div>
+    );
+  };
   const mm = month.slice(5);
   const [tab, setTab] = useState<"elec" | "water">("elec");
 
@@ -424,6 +441,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                 </div>
               </details>
 
+              <div className="mt-2">{staleNote(r)}</div>
               <div className="mt-2">{noteBox(r.id, "w-full")}</div>
               <div className={`mt-2 text-xs ${stt?.state === "error" ? "font-medium text-red-700" : stt?.state === "saving" ? "text-gray-500" : "text-green-700"}`}>{stt?.msg ?? (inv ? "" : "Chưa có hóa đơn: nhập số điện mới")}</div>
               {inv && !dirty(r) && (
@@ -658,6 +676,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                 const msg = `Chào anh/chị phòng ${r.code}, hóa đơn tiền trọ tháng ${mm} là ${vnd(remain || (inv?.total ?? 0))}. Xem chi tiết và quét QR chuyển khoản: {link}`;
                 return (
                   <td key={r.id} className={cell}>
+                    {staleNote(r)}
                     <div className={`mb-1 text-[11px] ${st?.state === "error" ? "font-medium text-red-700" : st?.state === "saving" ? "text-gray-500" : "text-green-700"}`}>{st?.msg ?? (inv ? "" : "Chưa có hóa đơn: nhập số điện mới")}</div>
                     {inv && !dirty(r) ? (
                       <div className="flex flex-wrap gap-1">

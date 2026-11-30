@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { checkPassword, clearSession, requireAdmin, setPassword, setSession } from "@/lib/auth";
-import { setSelectedMonth } from "@/lib/month";
+import { selectedMonth, setSelectedMonth } from "@/lib/month";
 import { all, batch, getSettings, one, run } from "@/lib/db";
 import { LANDLORD_CYCLES, addMonths as addMonthsClamp, isIsoDate } from "@/lib/landlord-due";
 import { currentHouse, setCurrentHouse } from "@/lib/house";
@@ -111,6 +111,27 @@ export async function saveRoom(f: FormData) {
   refresh();
   back(`/rooms/${id}`, { ok: "Đã lưu phòng" });
 }
+/** Tính lại hóa đơn tháng đang chọn của một phòng theo thông tin mới (bỏ qua nếu chưa có hóa đơn hoặc hóa đơn đã khóa từ sheet). Giữ nguyên các lần đã thu và link khách. */
+async function refreshRoomInvoice(roomId: number, month?: string) {
+  const m = month && MONTH_RE.test(month) ? month : await selectedMonth();
+  const inv = await one<{ locked: number }>("SELECT locked FROM invoices WHERE room_id=? AND month=?", Number(roomId), m);
+  if (!inv || inv.locked) return;
+  await generateInvoice(Number(roomId), m);
+}
+/** Nút "Tính lại" ở lưới Hóa đơn tháng khi hóa đơn đã lưu khác số tính trực tiếp. */
+export async function recalcRoomInvoice(roomId: number, month: string): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  if (!MONTH_RE.test(month)) return { ok: false, error: "Tháng không hợp lệ" };
+  const h = await currentHouse();
+  const room = await one<{ id: number }>("SELECT id FROM rooms WHERE id=? AND house_id=?", Number(roomId), h.id);
+  if (!room) return { ok: false, error: "Không tìm thấy phòng" };
+  const inv = await one<{ locked: number }>("SELECT locked FROM invoices WHERE room_id=? AND month=?", room.id, month);
+  if (!inv) return { ok: false, error: "Phòng chưa có hóa đơn tháng này" };
+  if (inv.locked) return { ok: false, error: "Hóa đơn này nhập từ sheet nên được khóa" };
+  await generateInvoice(room.id, month);
+  refresh();
+  return { ok: true };
+}
 /** Cách thu nước và đơn giá nước riêng của một phòng (tab Giá và phí). "default" = theo cài đặt chung của nhà. */
 export async function saveRoomWater(f: FormData) {
   await requireAdmin();
@@ -131,8 +152,9 @@ export async function saveRoomWater(f: FormData) {
       ? { sql: "DELETE FROM room_prefs WHERE room_id=? AND key='water_price'", args: [roomId] }
       : { sql: "INSERT INTO room_prefs(room_id,key,value) VALUES (?,?,?) ON CONFLICT(room_id,key) DO UPDATE SET value=excluded.value", args: [roomId, "water_price", String(price)] },
   ]);
+  await refreshRoomInvoice(roomId);
   refresh();
-  back(`/rooms/${roomId}`, { tab: "price", ok: "Đã lưu cách tính nước của phòng. Hóa đơn tháng đã lưu sẽ tính lại khi anh sửa một ô của phòng này trong lưới." });
+  back(`/rooms/${roomId}`, { tab: "price", ok: "Đã lưu cách tính nước của phòng. Hóa đơn tháng này (nếu đã có) đã tự tính lại." });
 }
 export async function saveTenant(f: FormData) {
   await requireAdmin();
@@ -152,6 +174,7 @@ export async function saveTenant(f: FormData) {
   }
   // Giữ hợp đồng khớp với ô "Hợp đồng đến ngày" (cột Hợp đồng và nhắc hết hạn đều dựa vào đây)
   if (tenantId && end) await syncContractFromTenant(tenantId, roomId, str(f, "move_in"), end, Math.max(0, num(f, "deposit")));
+  if (cur) await refreshRoomInvoice(roomId); // đổi số người thì hóa đơn tháng này tính lại
   refresh();
   back(`/rooms/${roomId}`, { ok: "Đã lưu khách thuê" });
 }
@@ -1016,6 +1039,7 @@ export async function addRoomService(f: FormData) {
   if (!(await one("SELECT id FROM rooms WHERE id=? AND house_id=?", roomId, house.id))) back("/rooms", { err: "Không tìm thấy phòng" });
   const scope = str(f, "scope") === "house" ? null : roomId;
   await run("INSERT INTO services(house_id, name, type, price, room_id) VALUES (?,?,?,?,?)", house.id, name, type, price, scope);
+  if (scope) await refreshRoomInvoice(roomId);
   refresh();
   back(dest, { ok: scope ? `Đã thêm "${name}" cho phòng này` : `Đã thêm "${name}" cho tất cả phòng trong nhà`, tab: "price" });
 }
