@@ -134,7 +134,8 @@ export async function loadMonth(houseId: number, month: string): Promise<MonthDa
       elecOld: cur?.elec_old ?? prev?.elec_new ?? r.elec_start ?? 0, elecNew: cur ? cur.elec_new : null,
       elecPrice: num(pf.get("elec_price")) ?? ePrice,
       aux: auxPref ? { name: auxPref.name, mode: auxPref.mode, old: num(mo.get("aux_old")) ?? auxOldAuto, new: num(mo.get("aux_new")) } : null,
-      shared: sharedMeters.flatMap((m) => {
+      // Mặc định KHÔNG tự cộng điện đồng hồ chung vào hóa đơn (chủ trọ tự thêm); bật bằng cài đặt shared_auto_add
+      shared: settings.shared_auto_add !== "1" ? [] : sharedMeters.flatMap((m) => {
         const mine = m.rooms.find((x) => x.roomId === r.id);
         return mine ? [{ name: m.name, old: m.old, new: m.new, parts: mine.parts, total: m.rooms.reduce((a, x) => a + x.parts, 0) }] : [];
       }),

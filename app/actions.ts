@@ -173,12 +173,13 @@ export async function saveSettings(f: FormData) {
   const name = str(f, "house_name");
   if (!name) back("/settings", { err: "Nhập tên nhà" });
   await run("UPDATE houses SET name=?, address=? WHERE id=?", name, str(f, "house_address"), house.id);
-  const keys = ["house_phone", "elec_price", "water_mode", "water_price", "bank_code", "bank_account", "bank_holder", "rent_cost_monthly", "manager_salary", "partners", "invoice_note", "landlord_cycle", "landlord_due", "landlord_amount"];
+  const keys = ["house_phone", "elec_price", "water_mode", "water_price", "bank_code", "bank_account", "bank_holder", "rent_cost_monthly", "manager_salary", "partners", "invoice_note", "landlord_cycle", "landlord_due", "landlord_amount", "shared_auto_add"];
   const lc = str(f, "landlord_cycle"), ld = str(f, "landlord_due");
   if (lc && !(LANDLORD_CYCLES as readonly number[]).includes(Number(lc))) back("/settings", { err: "Kỳ đóng tiền chủ nhà không hợp lệ" });
   if (lc && !isIsoDate(ld)) back("/settings", { err: "Chọn ngày hạn đóng tiền chủ nhà tiếp theo" });
   for (const k of keys) {
     let v = str(f, k);
+    if (k === "shared_auto_add") v = f.get("shared_auto_add") ? "1" : "";
     if (k === "landlord_amount") v = v ? String(Math.max(0, Number(v.replace(/[^\d]/g, "")) || 0)) : "";
     if (k === "landlord_due" && !lc) v = "";
     if (k === "water_mode" && v !== "meter" && v !== "person") v = "meter";
@@ -268,10 +269,13 @@ export async function saveSharedReadings(houseId: number, month: string, entries
       for (const r of m.rooms) affected.add(r.roomId);
     }
     if (st.length) await batch(st);
+    // Chỉ tính lại hóa đơn khi nhà bật "tự cộng điện đồng hồ chung"; tắt thì chỉ lưu số đồng hồ
     const fresh = await loadMonth(H, month);
-    for (const r of fresh.rooms) {
-      if (!affected.has(r.id) || !(r.hasReading || r.invoice)) continue;
-      await saveInvoice(r, month, { force: true, houseId: H });
+    if (fresh.settings.shared_auto_add === "1") {
+      for (const r of fresh.rooms) {
+        if (!affected.has(r.id) || !(r.hasReading || r.invoice)) continue;
+        await saveInvoice(r, month, { force: true, houseId: H });
+      }
     }
     refresh();
     return { ok: true };

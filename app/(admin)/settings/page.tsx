@@ -44,6 +44,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <div><label className={labelCls}>Số tài khoản</label><input name="bank_account" defaultValue={s.bank_account} className={inputCls} /></div>
           <div><label className={labelCls}>Tên chủ tài khoản</label><input name="bank_holder" defaultValue={s.bank_holder} className={inputCls} /></div>
           <div><label className={labelCls}>Tiền thuê nhà trả chủ (đ/tháng, quy ra mỗi tháng)</label><MoneyField name="rent_cost_monthly" defaultValue={s.rent_cost_monthly} className={inputCls} /></div>
+          <label className="flex items-start gap-2 text-sm sm:col-span-3">
+            <input type="checkbox" name="shared_auto_add" defaultChecked={s.shared_auto_add === "1"} className="mt-1" />
+            <span><b>Tự cộng điện đồng hồ chung vào hóa đơn</b> (nhà vệ sinh dùng chung...). Để tắt thì hóa đơn không có khoản này, web chỉ hiện số tiền từng phòng ở khung "Đồng hồ điện chung" để anh tự thêm. Sau khi đổi, bấm "Tính lại" hóa đơn đã tạo.</span>
+          </label>
           <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 sm:col-span-3">
             <div className="mb-2 text-sm font-semibold text-amber-900">Lịch đóng tiền chủ nhà (web nhắc trước {LANDLORD_REMIND_DAYS} ngày)</div>
             <div className="grid gap-3 sm:grid-cols-3">

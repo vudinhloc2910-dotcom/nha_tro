@@ -166,6 +166,7 @@ export const HOUSE_DEFAULTS: Record<string, string> = {
   rent_cost_monthly: "0", // tiền thuê nhà trả chủ, quy ra mỗi tháng (dùng trong báo cáo lãi lỗ)
   manager_salary: "0", // lương quản lý mỗi tháng (0 = nhà không có)
   invoice_note: "", // lời nhắn cuối hóa đơn gửi khách (để trống = dùng lời nhắn mặc định)
+  shared_auto_add: "", // "1" = tự cộng điện đồng hồ chung (nhà vệ sinh...) vào hóa đơn; trống = chủ trọ tự thêm
   landlord_cycle: "", // kỳ đóng tiền chủ nhà: 1, 3, 6, 12 tháng (để trống = chưa cài lịch nhắc)
   landlord_due: "", // ngày hạn đóng tiền chủ nhà tiếp theo (YYYY-MM-DD)
   landlord_amount: "", // số tiền mỗi kỳ (để trống = tiền thuê mỗi tháng × số tháng của kỳ)
