@@ -36,6 +36,7 @@ export default async function MonthlyPage({ searchParams }: { searchParams: Prom
         rooms={md.rooms}
         vacant={md.vacant}
         sharedMeters={md.sharedMeters}
+        sharedAutoAdd={md.settings.shared_auto_add === "1"}
         ledger={ledger}
       />
     </div>

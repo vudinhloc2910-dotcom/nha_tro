@@ -11,7 +11,7 @@ const s2 = (v: number | null) => (v === null ? "" : String(v));
 const num = (s: string) => { const t = s.trim().replace(",", "."); if (t === "") return null; const n = Number(t); return Number.isFinite(n) ? n : null; };
 
 /** Khung nhập số đồng hồ điện chung (nhà vệ sinh dùng chung...) của tháng; lưu xong web tự chia tiền cho các phòng. */
-export function SharedMeterBox({ month, houseId, meters, elecPrice }: { month: string; houseId: number; meters: SharedMeterView[]; elecPrice: number }) {
+export function SharedMeterBox({ month, houseId, meters, elecPrice, autoAdd }: { month: string; houseId: number; meters: SharedMeterView[]; elecPrice: number; /** Nhà đang bật "tự cộng vào hóa đơn" */ autoAdd?: boolean }) {
   const router = useRouter();
   const [vals, setVals] = useState<Record<string, { old: string; new: string }>>(() => Object.fromEntries(meters.map((m) => [m.id, { old: String(m.old), new: s2(m.new) }])));
   const saved = useRef(JSON.stringify(vals));
@@ -33,7 +33,7 @@ export function SharedMeterBox({ month, houseId, meters, elecPrice }: { month: s
     <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 shadow-sm">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-bold text-amber-900">Đồng hồ điện chung (nhà vệ sinh...)</h2>
-        <span className="text-xs text-gray-600">Nhập số mới, web tự chia tiền cho các phòng và cộng vào tiền điện.</span>
+        <span className="text-xs text-gray-600">{autoAdd ? "Nhập số mới, web tự chia tiền cho các phòng và cộng vào tiền điện." : "Nhập số mới, web chia sẵn tiền cho từng phòng để anh tự thêm vào hóa đơn (không tự cộng)."}</span>
         {busy && <span className="text-xs text-gray-500">Đang lưu…</span>}
         {msg && <span className={`text-xs ${msg.ok ? "text-green-700" : "font-medium text-red-700"}`}>{msg.text}</span>}
       </div>
