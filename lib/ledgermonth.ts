@@ -8,6 +8,8 @@ export type LedgerMonth = {
   items: ExpenseItem[]; newRooms: NewRoomRow[];
   chi: { dien: number; nuoc: number; mang: number; dich_vu: number; tien_phong: number };
   rentMonthly: number; salaryMonthly: number; partners: Partner[];
+  /** Số chủ trọ gõ tay ở bảng lợi nhuận của tháng (theo khoản): thu, chi (chỉ dòng Tiền đóng chủ nhà khi nhà có tiền thuê cố định), chủ nhà thu. Trống = tự tính. */
+  ov: Record<string, { thu?: string; chi?: string; net?: string }>;
   /** Tên các khoản đã ghim (tự có ở các tháng sau) */
   pins: string[];
   /** Bảng thanh toán thực tế với chủ nhà (nhà ở chung với chủ): bật/tắt, phòng chủ nhà ở, có trừ chi phí phòng đó không */
@@ -20,6 +22,20 @@ function parseExtras(v: string | undefined): { name: string; amount: string }[] 
     const a = JSON.parse(v ?? "[]");
     return Array.isArray(a) ? a.map((x) => ({ name: String(x?.name ?? ""), amount: String(x?.amount ?? "") })) : [];
   } catch { return []; }
+}
+function parseOv(v: string | undefined): Record<string, { thu?: string; chi?: string; net?: string }> {
+  try {
+    const o = JSON.parse(v ?? "{}") as Record<string, Record<string, unknown>>;
+    const out: Record<string, { thu?: string; chi?: string; net?: string }> = {};
+    for (const k of ["dien", "nuoc", "mang", "dich_vu", "tien_phong"]) {
+      const x = o?.[k];
+      if (!x) continue;
+      const r: { thu?: string; chi?: string; net?: string } = {};
+      for (const f of ["thu", "chi", "net"] as const) if (x[f] !== undefined && x[f] !== "" && Number.isFinite(Number(x[f]))) r[f] = String(x[f]);
+      if (Object.keys(r).length) out[k] = r;
+    }
+    return out;
+  } catch { return {}; }
 }
 const parseIds = (v: string | undefined) => (v ?? "").split(",").map(Number).filter((n) => n > 0);
 const parse = <T,>(s: string): Partial<T> => { try { return JSON.parse(s) as Partial<T>; } catch { return {}; } };
@@ -70,6 +86,7 @@ export async function loadLedgerMonth(houseId: number, month: string): Promise<L
     }),
     chi: { dien: sum("dien"), nuoc: sum("nuoc"), mang: sum("mang"), dich_vu: sum("dich_vu"), tien_phong: sum("tien_phong") },
     rentMonthly: Number(s.rent_cost_monthly) || 0, salaryMonthly: Number(s.manager_salary) || 0, partners: parsePartners(s.partners),
+    ov: parseOv(s[`profit_ov:${month}`]),
     pins: (pn as { name: string }[]).map((x) => x.name),
     landlord: { enabled: s.landlord_table === "1", elecRoomIds: parseIds(s.landlord_elec_room), waterRoomIds: parseIds(s.landlord_water_room), extras: parseExtras(s[`landlord_extra:${month}`]), name: s.landlord_name ?? "", token: s.landlord_bill_token ?? "" },
   };

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { StatusText, useAutosave } from "./use-autosave";
-import { pinExpense, saveChiCategories, saveExpenseItems, saveLandlordExtras, saveLandlordSettings, saveNewRooms, unpinExpense } from "./actions";
+import { pinExpense, saveChiCategories, saveExpenseItems, saveLandlordExtras, saveLandlordSettings, saveNewRooms, saveProfitOverrides, unpinExpense } from "./actions";
 import { useRouter } from "next/navigation";
 import { vnd } from "@/lib/format";
 import type { LedgerMonth } from "@/lib/ledgermonth";
@@ -51,6 +51,10 @@ export function MonthExtras({ month, thu, ledger, roomCosts }: { month: string; 
     dien: ledger.chi.dien ? String(ledger.chi.dien) : "", nuoc: ledger.chi.nuoc ? String(ledger.chi.nuoc) : "", mang: ledger.chi.mang ? String(ledger.chi.mang) : "",
     dich_vu: ledger.chi.dich_vu ? String(ledger.chi.dich_vu) : "", tien_phong: ledger.chi.tien_phong ? String(ledger.chi.tien_phong) : "",
   });
+  // Số gõ tay ở bảng lợi nhuận (thu / chi dòng Tiền đóng chủ nhà / chủ nhà thu). Trống = tự tính.
+  const [ov, setOv] = useState<Record<string, { thu: string; chi: string; net: string }>>(() =>
+    Object.fromEntries(["dien", "nuoc", "mang", "dich_vu", "tien_phong"].map((k) => [k, { thu: ledger.ov[k]?.thu ?? "", chi: ledger.ov[k]?.chi ?? "", net: ledger.ov[k]?.net ?? "" }])));
+  const setOvF = (k: string, f: "thu" | "chi" | "net", v: string) => setOv((p) => ({ ...p, [k]: { ...p[k], [f]: v } }));
   const [pins, setPins] = useState<string[]>(ledger.pins);
   const [msg, setMsg] = useState<Record<string, string>>({});
   async function togglePin(it: Exp) {
@@ -71,12 +75,13 @@ export function MonthExtras({ month, thu, ledger, roomCosts }: { month: string; 
   const nr = useAutosave(rooms, (v) => saveNewRooms(month, v), setM("new"));
   const lx = useAutosave(llExtras, (v) => saveLandlordExtras(month, v), setM("ll"));
   const cs = useAutosave(chi, (v) => saveChiCategories(month, fixedRent ? { dien: v.dien, nuoc: v.nuoc, mang: v.mang, dich_vu: v.dich_vu } : v), setM("chi"));
+  const ovs = useAutosave(ov, (v) => saveProfitOverrides(month, v), setM("chi"));
   // Đóng tab hoặc tải lại trang khi còn phần chưa lưu: trình duyệt hỏi lại
   useEffect(() => {
-    const h = (e: BeforeUnloadEvent) => { if (exp.dirty() || nr.dirty() || cs.dirty() || lx.dirty()) { e.preventDefault(); e.returnValue = ""; } };
+    const h = (e: BeforeUnloadEvent) => { if (exp.dirty() || nr.dirty() || cs.dirty() || lx.dirty() || ovs.dirty()) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
-  }, [exp, nr, cs, lx]);
+  }, [exp, nr, cs, lx, ovs]);
 
   const itemTotal = (i: Exp) => Math.round(num(i.qty || "1") * num(i.unit));
   const expTotal = items.reduce((a, i) => a + itemTotal(i), 0);
@@ -85,17 +90,27 @@ export function MonthExtras({ month, thu, ledger, roomCosts }: { month: string; 
   const newTotal = rooms.reduce((a, r) => a + Math.round(num(r.total)), 0);
   const rentFixed = ledger.rentMonthly > 0;
 
-  const rows = [
+  const hasN = (x: string) => x.trim() !== "" && Number.isFinite(Number(x));
+  const base = [
     { k: "dien", label: "Điện", thu: thu.dien, chi: num(chi.dien) },
     { k: "nuoc", label: "Nước", thu: thu.nuoc, chi: num(chi.nuoc) },
     { k: "mang", label: "Mạng", thu: thu.mang, chi: num(chi.mang) },
     { k: "dich_vu", label: "Dịch vụ", thu: thu.dich_vu, chi: num(chi.dich_vu) },
     { k: "tien_phong", label: "Tiền đóng chủ nhà", thu: thu.tien_phong, chi: rentFixed ? ledger.rentMonthly : num(chi.tien_phong) },
   ];
+  // Số hiển thị = số gõ tay nếu có, không thì tự tính. Chủ nhà thu tự = thu − chi cho tới khi gõ riêng.
+  const rows = base.map((r) => {
+    const o = ov[r.k];
+    const thuV = hasN(o.thu) ? Number(o.thu) : r.thu;
+    const chiV = r.k === "tien_phong" && rentFixed ? (hasN(o.chi) ? Number(o.chi) : r.chi) : r.chi;
+    const netAuto = thuV - chiV;
+    const net = hasN(o.net) ? Number(o.net) : netAuto;
+    return { ...r, autoThu: r.thu, autoChi: r.chi, thu: thuV, chi: chiV, net, netAuto };
+  });
   const salary = salaryItems || ledger.salaryMonthly;
   const thuTotal = rows.reduce((a, r) => a + r.thu, 0) + newTotal + thu.phat_sinh;
   const chiTotal = rows.reduce((a, r) => a + r.chi, 0) + (expTotal - investItems - salaryItems) + salary;
-  const profit = thuTotal - chiTotal;
+  const profit = rows.reduce((a, r) => a + r.net, 0) + newTotal + (thu.phat_sinh - (expTotal - investItems - salaryItems)) - salary;
 
   return (
     <div className="space-y-4">
@@ -170,24 +185,36 @@ export function MonthExtras({ month, thu, ledger, roomCosts }: { month: string; 
       </div>
 
       {/* ===== Chi tiết lợi nhuận ===== */}
-      <section onBlur={cs.flush} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+      <section onBlur={() => { cs.flush(); ovs.flush(); }} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
         <h2 className="mb-2 text-center text-base font-bold tracking-wide">CHI TIẾT LỢI NHUẬN THÁNG {month.slice(5)}/{month.slice(0, 4)}</h2>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[30rem] border-collapse">
             <thead><tr><th className={th}>Khoản</th><th className={`${th} text-right`}>Tổng thu</th><th className={`${th} w-40 text-right`}>Tổng chi</th><th className={`${th} text-right`}>Chủ nhà thu</th></tr></thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.k}>
-                  <td className={`${td} font-semibold`}>{r.label.toUpperCase()}</td>
-                  <td className={`${td} text-right`}>{vnd(r.thu)}</td>
-                  <td className={td}>
-                    {r.k === "tien_phong" && rentFixed
-                      ? <div className="text-right">{vnd(ledger.rentMonthly)}<div className="text-[11px] text-gray-400">chia đều theo tháng (Cài đặt)</div></div>
-                      : <MoneyInput allowNegative value={chi[r.k]} onChange={(v) => setChi({ ...chi, [r.k]: v })} />}
-                  </td>
-                  <td className={`${td} text-right ${r.thu - r.chi < 0 ? "text-red-700" : ""}`}>{vnd(r.thu - r.chi)}</td>
-                </tr>
-              ))}
+              {rows.map((r) => {
+                const o = ov[r.k];
+                const rentLocked = r.k === "tien_phong" && rentFixed;
+                const clr = (f: "thu" | "chi" | "net") => <button type="button" title="Dùng lại số tự tính" aria-label="Dùng lại số tự tính" onClick={() => setOvF(r.k, f, "")} className="text-[11px] text-brand-700 hover:underline">↺ tự tính</button>;
+                return (
+                  <tr key={r.k}>
+                    <td className={`${td} font-semibold`}>{r.label.toUpperCase()}</td>
+                    <td className={td}>
+                      <MoneyInput allowNegative value={o.thu} placeholder={vnd(r.autoThu).replace(/\s*đ$/, "")} onChange={(v) => setOvF(r.k, "thu", v)} />
+                      {hasN(o.thu) && <div className="text-right text-[11px] text-gray-400">tự tính: {vnd(r.autoThu)} {clr("thu")}</div>}
+                    </td>
+                    <td className={td}>
+                      {rentLocked
+                        ? <><MoneyInput allowNegative value={o.chi} placeholder={vnd(ledger.rentMonthly).replace(/\s*đ$/, "")} onChange={(v) => setOvF(r.k, "chi", v)} />
+                            <div className="text-right text-[11px] text-gray-400">{hasN(o.chi) ? <>mặc định theo Cài đặt: {vnd(ledger.rentMonthly)} {clr("chi")}</> : "mặc định chia đều theo tháng (Cài đặt), gõ để đổi"}</div></>
+                        : <MoneyInput allowNegative value={chi[r.k]} onChange={(v) => setChi({ ...chi, [r.k]: v })} />}
+                    </td>
+                    <td className={td}>
+                      <MoneyInput allowNegative value={o.net} placeholder={vnd(r.netAuto).replace(/\s*đ$/, "")} onChange={(v) => setOvF(r.k, "net", v)} />
+                      {hasN(o.net) && <div className="text-right text-[11px] text-gray-400">tự tính: {vnd(r.netAuto)} {clr("net")}</div>}
+                    </td>
+                  </tr>
+                );
+              })}
               <tr><td className={`${td} font-semibold`}>MỚI (*)</td><td className={`${td} text-right`}>{vnd(newTotal)}</td><td className={`${td} text-right text-gray-400`}>—</td><td className={`${td} text-right`}>{vnd(newTotal)}</td></tr>
               <tr><td className={`${td} font-semibold`}>CHI PHÍ PHÁT SINH</td><td className={`${td} text-right`}>{vnd(thu.phat_sinh)}</td><td className={`${td} text-right`}>{vnd(expTotal - investItems - salaryItems)}</td><td className={`${td} text-right ${thu.phat_sinh - (expTotal - investItems - salaryItems) < 0 ? "text-red-700" : ""}`}>{vnd(thu.phat_sinh - (expTotal - investItems - salaryItems))}</td></tr>
               {salary > 0 && <tr><td className={`${td} font-semibold`}>LƯƠNG QUẢN LÝ</td><td className={`${td} text-right text-gray-400`}>—</td><td className={`${td} text-right`}>{vnd(salary)}</td><td className={`${td} text-right text-red-700`}>{vnd(-salary)}</td></tr>}
@@ -200,10 +227,10 @@ export function MonthExtras({ month, thu, ledger, roomCosts }: { month: string; 
           </table>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={cs.flush} className="rounded-xl border border-brand-300 bg-white px-4 py-1.5 text-sm font-medium text-brand-800 hover:bg-brand-50">Lưu ngay</button>
+          <button type="button" onClick={() => { cs.flush(); ovs.flush(); }} className="rounded-xl border border-brand-300 bg-white px-4 py-1.5 text-sm font-medium text-brand-800 hover:bg-brand-50">Lưu ngay</button>
           <StatusText t={msg.chi} />
         </div>
-        <p className="mt-1 text-xs text-gray-500">Cột &quot;Tổng thu&quot; tự tính từ hóa đơn các phòng ngay trên màn hình. Nhập số tiền thực tế anh trả (điện, nước, mạng, dịch vụ, thuê nhà) vào cột &quot;Tổng chi&quot; để ra lãi.</p>
+        <p className="mt-1 text-xs text-gray-500">Ba cột Tổng thu, Tổng chi, Chủ nhà thu đều gõ số được. Ô để trống thì tự tính (Tổng thu từ hóa đơn các phòng, Chủ nhà thu = thu − chi); gõ số thì dùng số anh gõ cho tháng này. Bấm &quot;↺ tự tính&quot; để quay về số tự động.</p>
       </section>
 
       {/* ===== Thanh toán thực tế với chủ nhà (nhà ở chung với chủ) ===== */}

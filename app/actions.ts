@@ -816,6 +816,27 @@ export async function saveNewRooms(month: string, rows: { room: string; rent: st
   return { ok: true };
 }
 
+/** Lưu số chủ trọ gõ tay ở bảng Chi tiết lợi nhuận của một tháng (thu, chi dòng Tiền đóng chủ nhà, chủ nhà thu). Trống = tự tính. */
+export async function saveProfitOverrides(month: string, ov: Record<string, { thu?: string; chi?: string; net?: string }>): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  if (!MONTH_RE.test(month)) return { ok: false, error: "Tháng không hợp lệ" };
+  const h = await currentHouse();
+  const out: Record<string, Record<string, number>> = {};
+  for (const k of ["dien", "nuoc", "mang", "dich_vu", "tien_phong"]) {
+    for (const f of ["thu", "chi", "net"] as const) {
+      const raw = ov?.[k]?.[f];
+      if (raw === undefined || String(raw).trim() === "") continue;
+      const n = toNum(String(raw));
+      if (n === null || Number.isNaN(n)) return { ok: false, error: "Số tiền phải là số" };
+      (out[k] ??= {})[f] = Math.round(n);
+    }
+  }
+  const key = `profit_ov:${month}`;
+  if (Object.keys(out).length === 0) await run("DELETE FROM house_settings WHERE house_id=? AND key=?", h.id, key);
+  else await run("INSERT INTO house_settings(house_id,key,value) VALUES (?,?,?) ON CONFLICT(house_id,key) DO UPDATE SET value=excluded.value", h.id, key, JSON.stringify(out));
+  return { ok: true };
+}
+
 /** Lưu số tiền chi thực tế từng khoản (điện, nước, mạng, dịch vụ, tiền thuê nhà) của tháng. */
 export async function saveChiCategories(month: string, chi: Partial<Record<"dien" | "nuoc" | "mang" | "dich_vu" | "tien_phong", string>>): Promise<{ ok: boolean; error?: string }> {
   await requireAdmin();
