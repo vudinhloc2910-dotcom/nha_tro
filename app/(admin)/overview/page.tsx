@@ -1,3 +1,4 @@
+import { OCCUPIED } from "@/lib/vacant";
 import { selectedMonth } from "@/lib/month";
 import Link from "next/link";
 import { listHouses, readAll } from "@/lib/db";
@@ -42,8 +43,8 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
               FROM invoices i JOIN rooms r ON r.id=i.room_id
               LEFT JOIN (SELECT invoice_id, SUM(amount) paid FROM payments GROUP BY invoice_id) p ON p.invoice_id=i.id
               WHERE i.month=? GROUP BY r.house_id`, args: [month] },
-      { sql: `SELECT r.house_id, COUNT(*) rooms, SUM(CASE WHEN EXISTS (SELECT 1 FROM tenants t WHERE t.room_id=r.id AND t.active=1) THEN 1 ELSE 0 END) occupied
-              FROM rooms r GROUP BY r.house_id` },
+      { sql: `SELECT r.house_id, COUNT(*) rooms, SUM(CASE WHEN ${OCCUPIED} THEN 1 ELSE 0 END) occupied
+              FROM rooms r GROUP BY r.house_id`, args: [month] },
       { sql: `SELECT i.id, r.code, i.room_id, h.name house, i.title, i.status, i.created FROM issues i JOIN houses h ON h.id=i.house_id
               LEFT JOIN rooms r ON r.id=i.room_id WHERE i.status<>'done' ORDER BY i.id DESC LIMIT 20` },
       { sql: `SELECT i.month, SUM(i.total) billed, SUM(MIN(i.total, COALESCE(p.paid,0))) paid

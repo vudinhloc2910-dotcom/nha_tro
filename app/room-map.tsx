@@ -100,6 +100,6 @@ export function RoomMap({ rooms }: { rooms: RoomTile[] }) {
 function match(r: RoomTile, k: string) {
   if (k === "rented") return r.status !== "vacant";
   if (k === "vacant") return r.status === "vacant";
-  if (k === "debt") return r.status === "debt" || r.status === "overdue";
+  if (k === "debt") return r.debt > 0;
   return true;
 }

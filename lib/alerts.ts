@@ -1,5 +1,6 @@
 import { readAll } from "./db";
-import { today } from "./format";
+import { currentMonth, today } from "./format";
+import { MARKED_VACANT, OCCUPIED } from "./vacant";
 
 export type OverdueItem = { house: string; houseId: number; roomId: number; code: string; tenant: string; phone: string; amount: number; days: number; month: string; token: string };
 export type ExpiringItem = { house: string; roomId: number; code: string; tenant: string; phone: string; end: string; daysLeft: number };
@@ -21,9 +22,9 @@ export async function loadAlerts() {
               (SELECT c.notice_days FROM contracts c WHERE c.tenant_id=t.id AND c.status='active' ORDER BY c.id DESC LIMIT 1) notice
             FROM tenants t JOIN rooms r ON r.id=t.room_id JOIN houses h ON h.id=r.house_id WHERE t.active=1`, args: [] },
     { sql: `SELECT h.name house, r.id roomId, r.code, r.rent,
-              (SELECT MAX(x.move_out) FROM tenants x WHERE x.room_id=r.id AND x.active=0) last_out
+              CASE WHEN ${MARKED_VACANT} THEN NULL ELSE (SELECT MAX(x.move_out) FROM tenants x WHERE x.room_id=r.id AND x.active=0) END last_out
             FROM rooms r JOIN houses h ON h.id=r.house_id
-            WHERE NOT EXISTS (SELECT 1 FROM tenants t WHERE t.room_id=r.id AND t.active=1)`, args: [] },
+            WHERE NOT ${OCCUPIED}`, args: [currentMonth(), currentMonth()] },
   ]);
   const inv = invR as { house: string; houseId: number; roomId: number; code: string; tenant: string | null; phone: string | null; total: number; paid: number; due: string; month: string; token: string }[];
   const byRoom = new Map<number, OverdueItem>();

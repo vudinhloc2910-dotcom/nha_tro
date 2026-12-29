@@ -13,7 +13,7 @@ export default async function RoomsPage({ searchParams }: { searchParams: Promis
   const rooms = await roomTiles(house.id);
   const rented = rooms.filter((r) => r.status !== "vacant").length;
   const vacant = rooms.length - rented;
-  const debtRooms = rooms.filter((r) => r.status === "debt" || r.status === "overdue");
+  const debtRooms = rooms.filter((r) => r.debt > 0);
   const debt = debtRooms.reduce((a, r) => a + r.debt, 0);
   const potential = rooms.filter((r) => r.status === "vacant").reduce((a, r) => a + r.rent, 0);
 

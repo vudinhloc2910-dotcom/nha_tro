@@ -1,3 +1,4 @@
+import { MARKED_VACANT, OCCUPIED } from "./vacant";
 import { listHouses, readAll } from "./db";
 import { loadAlerts } from "./alerts";
 import { addMonths } from "./calc";
@@ -38,16 +39,16 @@ export async function loadMgmt(month: string, houseFilter: number | null): Promi
   const idSet = new Set(ids);
 
   const [roomsR, readR, payR, tenR, vacR, issR, invR] = await readAll([
-    { sql: `SELECT r.house_id, COUNT(*) rooms, SUM(CASE WHEN EXISTS (SELECT 1 FROM tenants t WHERE t.room_id=r.id AND t.active=1) THEN 1 ELSE 0 END) occupied FROM rooms r GROUP BY r.house_id` },
+    { sql: `SELECT r.house_id, COUNT(*) rooms, SUM(CASE WHEN ${OCCUPIED} THEN 1 ELSE 0 END) occupied FROM rooms r GROUP BY r.house_id`, args: [month] },
     { sql: `SELECT r.house_id, h.name house, r.code, d.month, d.elec_old, d.elec_new, d.water_old, d.water_new
             FROM readings d JOIN rooms r ON r.id=d.room_id JOIN houses h ON h.id=r.house_id WHERE d.month IN (?,?)`, args: [month, pm] },
     { sql: `SELECT r.house_id, substr(p.paid_at,1,7) m, SUM(p.amount) amt
             FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN rooms r ON r.id=i.room_id
             WHERE substr(p.paid_at,1,7) BETWEEN ? AND ? GROUP BY r.house_id, substr(p.paid_at,1,7)`, args: [from, month] },
     { sql: `SELECT h.name house, r.house_id, r.code, t.name tenant, r.rent FROM rooms r JOIN houses h ON h.id=r.house_id
-            LEFT JOIN tenants t ON t.room_id=r.id AND t.active=1` },
+            LEFT JOIN tenants t ON t.room_id=r.id AND t.active=1 AND NOT ${MARKED_VACANT}`, args: [month] },
     { sql: `SELECT h.name house, r.house_id, r.code, r.rent FROM rooms r JOIN houses h ON h.id=r.house_id
-            WHERE NOT EXISTS (SELECT 1 FROM tenants t WHERE t.room_id=r.id AND t.active=1)` },
+            WHERE NOT ${OCCUPIED}`, args: [month] },
     { sql: "SELECT house_id, COUNT(*) n FROM issues WHERE status<>'done' GROUP BY house_id" },
     { sql: `SELECT r.house_id, r.code, h.name house FROM invoices i JOIN rooms r ON r.id=i.room_id JOIN houses h ON h.id=r.house_id WHERE i.month=?`, args: [month] },
   ]);

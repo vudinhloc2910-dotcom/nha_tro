@@ -65,7 +65,7 @@ export default async function RoomPage({
       <div><Link href="/rooms" className="text-sm text-brand-700 hover:underline">← Sơ đồ phòng</Link></div>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold">Phòng {room.code}</h1>
-        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${!t ? "bg-gray-100 text-gray-700" : debt > 0 ? "bg-amber-100 text-amber-800" : "bg-teal-100 text-teal-800"}`}>{!t ? "Phòng trống" : debt > 0 ? "Còn nợ" : "Đang thuê"}</span>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${!t || view?.input.vacant ? "bg-gray-100 text-gray-700" : debt > 0 ? "bg-amber-100 text-amber-800" : "bg-teal-100 text-teal-800"}`}>{!t || view?.input.vacant ? "Phòng trống" : debt > 0 ? "Còn nợ" : "Đang thuê"}</span>
         <span className="text-sm text-gray-500">{md.settings.house_name}</span>
         {view && <span className="ml-auto"><RoomEditButton room={view} month={month} services={md.services} /></span>}
       </div>
