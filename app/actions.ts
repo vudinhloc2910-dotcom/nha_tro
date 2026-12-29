@@ -529,9 +529,10 @@ export async function saveRoomMonth(inp: RoomMonthInput): Promise<SaveResult> {
     const people = toNum(inp.people);
     setMonth("people", people === null ? null : String(Math.max(1, Math.round(people))), String(base.tenantPeople));
     const rent = toNum(inp.rent);
-    setMonth("rent", rent === null ? null : String(Math.round(rent)), String(base.rent));
+    // Tiền phòng, nợ cũ: xóa trống ô nghĩa là 0 đ (lưu lại), KHÔNG quay về số mặc định
+    setMonth("rent", String(Math.round(rent ?? 0)), String(base.rent));
     const debt = toNum(inp.debt);
-    setMonth("debt", debt === null ? null : String(Math.round(debt)), String(base.auto.debt));
+    setMonth("debt", String(Math.round(debt ?? 0)), String(base.auto.debt));
     const discount = toNum(inp.discount);
     setMonth("discount", discount === null || discount === 0 ? null : String(Math.round(discount)), null);
     // Kỳ thu luôn lưu đúng ngày chủ trọ nhập, kể cả khi trùng ngày tự tính (trước đây trùng thì bị xóa và web quay về ngày cũ của hóa đơn, nên cứ "nhảy về 15")
