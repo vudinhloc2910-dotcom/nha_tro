@@ -66,6 +66,8 @@ export async function generateMonth(houseId: number, month: string): Promise<num
   let n = 0;
   for (const v of md.rooms) {
     if (v.invoice?.locked) continue;
+    // Phòng trống không nợ gì và chưa có hóa đơn: không cần tạo hóa đơn 0 đ
+    if (v.input.vacant && !v.invoice && !v.input.debt) continue;
     st.push(...invoiceStmts(v, month, houseId));
     n++;
   }

@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
-import { applyDueDayToMonth, saveRoomMonth, saveRoomNote, saveRoomProfile, recalcRoomInvoice, setInvoiceSent, type RoomMonthInput, type SaveResult } from "./actions";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { applyDueDayToMonth, saveRoomMonth, setRoomVacant, saveRoomNote, saveRoomProfile, recalcRoomInvoice, setInvoiceSent, type RoomMonthInput, type SaveResult } from "./actions";
 import { StatusBadge } from "./components";
 import { CopyButton } from "./copy-button";
 import { DateVN } from "./date-input";
@@ -37,6 +37,12 @@ const num = (s: string): number | null => {
 
 function initForm(r: RoomView): Form {
   const i = r.input;
+  // Phòng trống: mọi ô tiền hiện 0 (số đã nhập vẫn còn trong database)
+  if (i.vacant) return {
+    periodStart: i.periodStart, periodEnd: i.periodEnd, people: "0", rent: "0",
+    elecOld: String(i.elecOld), elecNew: "", waterOld: String(i.waterOld), waterNew: "", auxOld: i.aux ? String(i.aux.old) : "", auxNew: "",
+    svc: Object.fromEntries(i.services.map((s) => [s.id, "0"])), extras: [], discount: "", debt: i.debt ? String(i.debt) : "",
+  };
   return {
     periodStart: i.periodStart, periodEnd: i.periodEnd, people: String(i.people), rent: String(i.rent),
     elecOld: String(i.elecOld), elecNew: s2(i.elecNew), waterOld: String(i.waterOld), waterNew: s2(i.waterNew),
@@ -56,7 +62,7 @@ function buildInput(r: RoomView, f: Form): RoomInput {
     services: r.input.services.map((s) => ({ ...s, amount: num(f.svc[s.id] ?? "") })),
     extras: f.extras.map((e) => ({ name: e.name.trim(), amount: num(e.amount) ?? 0 })).filter((e) => e.name && e.amount),
     discount: num(f.discount) ?? 0, debt: num(f.debt) ?? 0,
-    periodStart: f.periodStart, periodEnd: f.periodEnd,
+    periodStart: f.periodStart, periodEnd: f.periodEnd, vacant: r.input.vacant,
   };
 }
 
@@ -157,6 +163,27 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
       </div>
     );
   };
+  const [vacBusy, setVacBusy] = useState<Record<number, boolean>>({});
+  async function toggleVacant(r: RoomView) {
+    setVacBusy((p) => ({ ...p, [r.id]: true }));
+    let res: { ok: boolean; error?: string };
+    try { res = await setRoomVacant(r.id, month, !r.input.vacant); } catch { res = { ok: false, error: "Mất kết nối, chưa lưu được" }; }
+    if (res.ok) router.refresh(); else window.alert(res.error);
+    setVacBusy((p) => ({ ...p, [r.id]: false }));
+  }
+  const vacantBtn = (r: RoomView, cls: string) => (
+    <button type="button" disabled={vacBusy[r.id]} onClick={() => void toggleVacant(r)} title={r.input.vacant ? "Bỏ đánh dấu trống" : "Đánh dấu phòng trống từ tháng này"}
+      className={`whitespace-nowrap rounded border font-medium disabled:opacity-60 ${r.input.vacant ? "border-gray-800 bg-gray-800 text-white" : "border-gray-300 bg-white text-gray-700 hover:bg-gray-100"} ${cls}`}>
+      {vacBusy[r.id] ? "…" : r.input.vacant ? "Cho thuê" : "Trống"}
+    </button>
+  );
+  // Khóa các ô của cột phòng trống (trừ hàng data-live: nợ cũ đã thu, gửi khách, ghi chú)
+  const tableRef = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    rooms.forEach((r, i) => {
+      tableRef.current?.querySelectorAll<HTMLElement>(`tbody tr:not([data-live]) > td:nth-child(${i + 2})`).forEach((td) => { td.inert = !!r.input.vacant; });
+    });
+  });
   const mm = month.slice(5);
   const [tab, setTab] = useState<"elec" | "water">("elec");
 
@@ -165,7 +192,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
 
   /** Tự lưu một phòng khi chủ trọ sửa xong ô (rời ô) nếu có thay đổi. */
   async function commit(id: number) {
-    if (busy.current[id]) return;
+    if (busy.current[id] || rooms.find((r) => r.id === id)?.input.vacant) return;
     const f = latest.current[id];
     const snap = JSON.stringify(f);
     if (snap === saved.current[id]) {
@@ -281,11 +308,12 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
   const meterRooms = rooms.filter((r) => r.input.waterMode === "meter");
   const anyMeter = meterRooms.length > 0;
   const anyAux = rooms.some((r) => r.prefs.aux);
-  const scope = tab === "water" ? meterRooms : rooms;
+  const scope = (tab === "water" ? meterRooms : rooms).filter((r) => !r.input.vacant);
   const filled = scope.filter((r) => num(forms[r.id][tab === "water" ? "waterNew" : "elecNew"]) !== null).length;
   const scopeN = Math.max(1, scope.length);
   // Tô màu cả cột phòng theo trạng thái: cột thứ i của bảng = phần tử con thứ i+2 của mỗi hàng (cột đầu là nhãn hàng)
   const colCss = rooms.map((r, i) => {
+    if (r.input.vacant) return `.mg-grid tbody tr:not([data-live])>td:nth-child(${i + 2}){filter:grayscale(1);opacity:.4;background:#f3f4f6}`;
     const inv = invs[r.id];
     const ck = inv ? colKey(r.id, statusOf(inv.total, inv.paid, inv.due, inv.state ?? "")) : null;
     const c = ck ? COL_STYLE[ck] : undefined;
@@ -352,6 +380,17 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
           const msg = `Chào anh/chị phòng ${r.code}, hóa đơn tiền trọ tháng ${mm} là ${vnd(remain || (inv?.total ?? 0))}. Xem chi tiết và quét QR chuyển khoản: {link}`;
           const stt = status[r.id];
           const setExtras = (extras: Form["extras"], save = false) => { latest.current = { ...latest.current, [r.id]: { ...latest.current[r.id], extras } }; setF(r.id, { extras }); if (save) setTimeout(() => commit(r.id), 0); };
+          if (r.input.vacant) return (
+            <div key={r.id} className="rounded-2xl border border-dashed border-gray-400 bg-gray-100 p-3 text-gray-500">
+              <div className="flex items-center justify-between gap-2">
+                <div><span className="text-lg font-bold">Phòng {r.code}</span> <span className="rounded-full bg-gray-700 px-2 py-0.5 text-xs font-medium text-white">Phòng trống</span></div>
+                {vacantBtn(r, "px-3 py-1.5 text-sm")}
+              </div>
+              <div className="mt-2 text-sm">Tổng cần nộp: <b>{vnd(total)}</b>{total > 0 ? " (nợ cũ)" : ""}</div>
+              {inv && total > 0 && <Link href={`/invoices/${inv.id}`} className="mt-2 inline-block rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800">Thu tiền</Link>}
+              <div className="mt-2">{noteBox(r.id, "w-full")}</div>
+            </div>
+          );
           return (
             <div key={r.id} className={`rounded-2xl border bg-white p-3 shadow-sm ${st === "overdue" ? "border-red-300" : "border-stone-200"}`}
               style={colKey(r.id, st) && COL_STYLE[colKey(r.id, st)!] ? { backgroundImage: COL_STYLE[colKey(r.id, st)!]!.card, borderLeft: `5px solid ${COL_STYLE[colKey(r.id, st)!]!.bar}` } : undefined}>
@@ -360,7 +399,10 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                   <div className="flex flex-wrap items-center gap-2"><span className="text-lg font-bold">Phòng {r.code}</span>{st && st === "unpaid" && sent[r.id] ? null : st && <StatusBadge status={st} />}{sentBadge(r.id, st)}</div>
                   <div className="truncate text-sm text-gray-600">{r.tenantName}{r.phone ? ` · ${r.phone}` : ""} · {f.people} người</div>
                 </div>
-                <button type="button" onClick={() => setEditing(r)} className="shrink-0 rounded-xl border border-brand-300 bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-800">Sửa</button>
+                <div className="flex shrink-0 gap-2">
+                  {vacantBtn(r, "px-3 py-1.5 text-sm")}
+                  <button type="button" onClick={() => setEditing(r)} className="rounded-xl border border-brand-300 bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-800">Sửa</button>
+                </div>
               </div>
 
               {noMeter ? (
@@ -459,7 +501,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
 
       <div data-nav-scope className="hidden max-h-[calc(100vh-8rem)] overflow-auto rounded-2xl border border-stone-200 bg-white shadow-sm md:block">
         <style>{colCss}</style>
-        <table className="mg-grid w-full border-collapse text-sm tabular-nums">
+        <table ref={tableRef} className="mg-grid w-full border-collapse text-sm tabular-nums">
           <thead>
             <tr>
               <th className="sticky left-0 top-0 z-30 w-28 min-w-[7rem] border-b border-gray-200 bg-gray-50 px-1.5 py-1 text-[11px] font-semibold uppercase leading-tight text-gray-600">{houseName}</th>
@@ -469,16 +511,21 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                 const ck = colKey(r.id, st);
                 const cs = ck ? COL_STYLE[ck] : undefined;
                 return (
-                  <th key={r.id} className="sticky top-0 z-20 min-w-[8.75rem] border-b border-gray-200 bg-gray-50 px-1.5 py-1 text-left align-top shadow-[0_1px_0_0_#e5e7eb]"
-                    style={cs ? { backgroundImage: cs.head, boxShadow: `inset 0 4px 0 ${cs.bar}, ${cs.glow}` } : undefined}>
+                  <th key={r.id} className={`sticky top-0 z-20 ${r.input.vacant ? "min-w-[11rem]" : "min-w-[8.75rem]"} border-b border-gray-200 bg-gray-50 px-1.5 py-1 text-left align-top shadow-[0_1px_0_0_#e5e7eb]`}
+                    style={r.input.vacant ? { background: "#d1d5db", filter: "grayscale(1)" } : cs ? { backgroundImage: cs.head, boxShadow: `inset 0 4px 0 ${cs.bar}, ${cs.glow}` } : undefined}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-bold">Phòng {r.code}</span>
-                      <button type="button" onClick={() => setEditing(r)} className="rounded border border-brand-300 bg-white px-1.5 text-[11px] font-medium leading-5 text-brand-800 hover:bg-brand-50">Sửa</button>
+                      <div className="flex gap-1">
+                        {vacantBtn(r, "px-1.5 text-[11px] leading-5")}
+                        <button type="button" onClick={() => setEditing(r)} className="rounded border border-brand-300 bg-white px-1.5 text-[11px] font-medium leading-5 text-brand-800 hover:bg-brand-50">Sửa</button>
+                      </div>
                     </div>
                     <div className="truncate text-[11px] font-normal leading-tight text-gray-600" title={r.tenantName}>{r.tenantName}{r.phone ? ` · ${r.phone}` : ""}</div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                      {st && st === "unpaid" && sent[r.id] ? null : st && <StatusBadge status={st} />}
-                      {sentBadge(r.id, st)}
+                      {r.input.vacant ? <span className="rounded-full bg-gray-700 px-2 py-0.5 text-xs font-medium text-white">Phòng trống</span> : <>
+                        {st && st === "unpaid" && sent[r.id] ? null : st && <StatusBadge status={st} />}
+                        {sentBadge(r.id, st)}
+                      </>}
                       {inv?.locked && !dirty(r) ? <span className="text-[11px] font-normal text-brand-700">(từ sheet)</span> : null}
                     </div>
                   </th>
@@ -547,6 +594,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
             )}
             <Row label="Tiền điện" calc tone="elec" tot={T(thu.dien)}>{rooms.map((r) => {
               const f = forms[r.id]; const c = calc(r);
+              if (r.input.vacant) return <td key={r.id} className={`${cell} text-right text-[15px] font-bold`}>{vnd(0)}</td>;
               const has = num(f.elecNew) !== null;
               const used = has ? Math.max(0, (num(f.elecNew) ?? 0) - (num(f.elecOld) ?? 0)) : 0;
               const ax = r.prefs.aux ? buildInput(r, f).aux : null;
@@ -582,6 +630,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
             ) : null}
             <Row label="Tiền nước" calc tone="water" tot={T(thu.nuoc)}>{rooms.map((r) => {
               const f = forms[r.id]; const c = calc(r);
+              if (r.input.vacant) return <td key={r.id} className={`${cell} text-right text-[15px] font-bold`}>{vnd(0)}</td>;
               const mode = r.input.waterMode;
               const meter = mode === "meter";
               const has = !meter || num(f.waterNew) !== null;
@@ -658,7 +707,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                 return <td key={r.id} className={`${cell} bg-brand-50 text-right text-base font-extrabold`}>{vnd(total)}</td>;
               })}
             </Row>
-            <Row label="Đã thanh toán" tot={<span className="text-green-700">{T(sumBy(paidOf))}</span>}>{rooms.map((r) => <td key={r.id} className={`${cell} text-right text-green-700`}>{invs[r.id] ? vnd(invs[r.id]!.paid) : "—"}</td>)}</Row>
+            <Row live label="Đã thanh toán" tot={<span className="text-green-700">{T(sumBy(paidOf))}</span>}>{rooms.map((r) => <td key={r.id} className={`${cell} text-right text-green-700`}>{invs[r.id] ? vnd(invs[r.id]!.paid) : "—"}</td>)}</Row>
             <Row label="Còn nợ" strong tone="total" tot={<span className="font-extrabold text-red-700">{T(sumBy((r) => Math.max(0, totalOf(r) - (invs[r.id]?.paid ?? 0))))}</span>}>
               {rooms.map((r) => {
                 const inv = invs[r.id];
@@ -667,7 +716,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                 return <td key={r.id} className={`${cell} text-right font-bold ${remain > 0 ? "text-red-700" : "text-green-700"}`}>{vnd(remain)}</td>;
               })}
             </Row>
-            <Row label="Gửi khách">
+            <Row live label="Gửi khách">
               {rooms.map((r) => {
                 const inv = invs[r.id];
                 const st = status[r.id];
@@ -677,7 +726,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                 return (
                   <td key={r.id} className={cell}>
                     {staleNote(r)}
-                    <div className={`mb-1 text-[11px] ${st?.state === "error" ? "font-medium text-red-700" : st?.state === "saving" ? "text-gray-500" : "text-green-700"}`}>{st?.msg ?? (inv ? "" : "Chưa có hóa đơn: nhập số điện mới")}</div>
+                    <div className={`mb-1 text-[11px] ${st?.state === "error" ? "font-medium text-red-700" : st?.state === "saving" ? "text-gray-500" : "text-green-700"}`}>{st?.msg ?? (inv ? "" : r.input.vacant ? "Phòng trống" : "Chưa có hóa đơn: nhập số điện mới")}</div>
                     {inv && !dirty(r) ? (
                       <div className="flex flex-wrap gap-1">
                         <CopyButton path={path} message={msg} label={r.phone ? "Chép tin & mở Zalo" : "Chép tin nhắn"} primary zaloPhone={r.phone} onCopied={() => { if (!sent[r.id]) markSent(r.id, true); }} />
@@ -690,7 +739,7 @@ export function MonthGrid({ month, houseId, houseName, services, rooms, vacant, 
                 );
               })}
             </Row>
-            <Row label="Ghi chú">{rooms.map((r) => <td key={r.id} className={cell}>{noteBox(r.id, "w-full")}</td>)}</Row>
+            <Row live label="Ghi chú">{rooms.map((r) => <td key={r.id} className={cell}>{noteBox(r.id, "w-full")}</td>)}</Row>
           </tbody>
         </table>
       </div>
@@ -717,9 +766,9 @@ const TONE_LABEL_BG: Record<Tone, string> = { elec: "bg-amber-50", water: "bg-sk
 const TONE_CALC_LABEL_BG: Record<Tone, string> = { elec: "bg-amber-100", water: "bg-sky-100", svc: "bg-violet-100", rent: "bg-teal-100", misc: "bg-gray-100", total: "bg-brand-100" };
 const TONE_CALC_ROW: Record<Tone, string> = { elec: "bg-amber-50/90", water: "bg-sky-50/90", svc: "bg-violet-50/90", rent: "bg-teal-50/90", misc: "bg-gray-50", total: "bg-brand-50" };
 
-function Row({ label, children, calc, strong, tot, tone = "misc" }: { label: string; children: React.ReactNode; calc?: boolean; strong?: boolean; tot?: React.ReactNode; tone?: Tone }) {
+function Row({ label, children, calc, strong, tot, tone = "misc", live }: { live?: boolean; label: string; children: React.ReactNode; calc?: boolean; strong?: boolean; tot?: React.ReactNode; tone?: Tone }) {
   return (
-    <tr className={calc ? TONE_CALC_ROW[tone] : ""}>
+    <tr data-live={live || undefined} className={calc ? TONE_CALC_ROW[tone] : ""}>
       <th className={`${labelCell} ${calc ? TONE_CALC_LABEL_BG[tone] : TONE_LABEL_BG[tone]} ${TONE_LABEL[tone]} ${calc || strong ? "text-[12px] font-extrabold" : ""}`}>{label}</th>
       {children}
       <td className={`whitespace-nowrap border-b border-l border-gray-100 px-1.5 py-0.5 text-right align-middle tabular-nums ${calc ? "bg-white/60 text-[15px] font-bold" : "bg-brand-50/70 text-[13px] font-semibold"}`}>{tot ?? ""}</td>

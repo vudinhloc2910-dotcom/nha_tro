@@ -30,6 +30,8 @@ export type RoomInput = {
   discount: number; // giảm giá (số dương = giảm bớt)
   debt: number; // nợ cũ
   periodStart: string; periodEnd: string; // YYYY-MM-DD
+  /** Phòng được đánh dấu trống: không thu gì trong tháng, chỉ giữ nợ cũ */
+  vacant?: boolean;
 };
 export type Line = { label: string; detail: string; amount: number };
 
@@ -40,6 +42,11 @@ export const svcUnitLabel = (s: { type: "room" | "person" | "vehicle" }) => (s.t
 const dm = (d: string) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "");
 
 export function computeInvoice(r: RoomInput): { lines: Line[]; total: number; elec: number; water: number } {
+  if (r.vacant) {
+    const lines: Line[] = [{ label: "Tiền thuê phòng", detail: "Phòng trống", amount: 0 }];
+    if (r.debt) lines.push({ label: "Nợ kỳ trước", detail: "", amount: r.debt });
+    return { lines, total: r.debt, elec: 0, water: 0 };
+  }
   const lines: Line[] = [];
   const period = r.periodStart && r.periodEnd ? `Kỳ ${dm(r.periodStart)} - ${dm(r.periodEnd)}` : "";
   lines.push({ label: "Tiền thuê phòng", detail: period, amount: r.rent });

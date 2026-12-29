@@ -506,6 +506,8 @@ export async function saveRoomMonth(inp: RoomMonthInput): Promise<SaveResult> {
     const base = (await loadMonth(room.house_id, inp.month)).rooms.find((r) => r.id === room.id);
     if (!base) return { ok: false, error: "Không tìm thấy phòng, hoặc phòng chưa có khách thuê" };
 
+    if (base.input.vacant) return { ok: false, error: "Phòng đang đánh dấu trống. Bấm \"Cho thuê\" trước khi sửa." };
+
     const eo = toNum(inp.elecOld), en = toNum(inp.elecNew), wo = toNum(inp.waterOld), wn = toNum(inp.waterNew);
     for (const [v, name] of [[eo, "điện cũ"], [en, "điện mới"], [wo, "nước cũ"], [wn, "nước mới"], [toNum(inp.people), "số người"], [toNum(inp.rent), "tiền phòng"], [toNum(inp.discount), "giảm giá"], [toNum(inp.debt), "nợ cũ"]] as const) {
       if (v !== null && Number.isNaN(v)) return { ok: false, error: `Ô "${name}" phải là số` };
@@ -582,6 +584,30 @@ export async function saveRoomMonth(inp: RoomMonthInput): Promise<SaveResult> {
     if (!(fresh.hasReading || fresh.invoice)) return { ok: true, invoice: null };
     const saved = await saveInvoice(fresh, M, { force: true, houseId: room.house_id });
     return { ok: true, invoice: saved };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Không lưu được" };
+  }
+}
+
+/** Đánh dấu phòng trống (hoặc cho thuê lại) từ tháng này trở đi. Không xóa khách hay số liệu đã nhập. */
+export async function setRoomVacant(roomId: number, month: string, vacant: boolean): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  try {
+    if (!MONTH_RE.test(month)) return { ok: false, error: "Tháng không hợp lệ" };
+    const house = await currentHouse();
+    const view = (await loadMonth(house.id, month)).rooms.find((r) => r.id === Number(roomId));
+    if (!view) return { ok: false, error: "Không tìm thấy phòng" };
+    if (view.invoice?.locked) return { ok: false, error: "Hóa đơn tháng này nhập từ sheet, không đổi được trạng thái trống" };
+    if (vacant && (view.invoice?.paid ?? 0) > 0) return { ok: false, error: "Phòng này đã thu tiền tháng này, không đánh dấu trống được" };
+    const before = await one<{ value: string }>("SELECT value FROM room_month WHERE room_id=? AND key='vacant' AND month<? ORDER BY month DESC LIMIT 1", view.id, month);
+    const st: { sql: string; args: (string | number | null)[] }[] = [{ sql: "DELETE FROM room_month WHERE room_id=? AND key='vacant' AND month>=?", args: [view.id, month] }];
+    if (vacant !== (before?.value === "1")) st.push({ sql: "INSERT INTO room_month(room_id,month,key,value) VALUES (?,?,'vacant',?)", args: [view.id, month, vacant ? "1" : "0"] });
+    await batch(st);
+    // Tính lại các hóa đơn đã có từ tháng này (bỏ qua hóa đơn khóa hoặc đã thu tiền ở tháng sau)
+    const later = await all<{ month: string }>("SELECT month FROM invoices i WHERE room_id=? AND month>=? AND locked=0 AND (month=? OR NOT EXISTS (SELECT 1 FROM payments WHERE invoice_id=i.id)) ORDER BY month", view.id, month, month);
+    for (const i of later) await generateInvoice(view.id, i.month);
+    refresh();
+    return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Không lưu được" };
   }

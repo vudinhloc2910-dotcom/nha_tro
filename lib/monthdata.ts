@@ -1,6 +1,6 @@
 import { mergeSettings, readAll, type House } from "./db";
 import { addMonths, isWaterMode, type RoomInput, type SvcInput, type WaterMode } from "./calc";
-import { overdueDate, prevMonth } from "./format";
+import { overdueDate, } from "./format";
 import { parseSharedMeters, sharedNew, sharedOld, sharedOldAuto } from "./shared-meters";
 
 /** Một đồng hồ điện chung của nhà trong một tháng (để hiện ô nhập số ở bảng Hóa đơn tháng) */
@@ -41,9 +41,8 @@ type KV = { room_id: number; key: string; value: string };
 
 /** Đọc toàn bộ dữ liệu một tháng của một nhà (ít truy vấn nhất có thể) và dựng sẵn đầu vào tính tiền cho từng phòng. */
 export async function loadMonth(houseId: number, month: string): Promise<MonthData> {
-  const pm = prevMonth(month);
   // TẤT CẢ truy vấn đọc của tháng được gửi trong MỘT lượt gọi database (nhanh hơn nhiều so với gọi lần lượt)
-  const [h, kv, svc, roomRows, prefs0, rm0, readings, extras, invoices, invLines0, prevInv, vehR, pmAux0] = await readAll([
+  const [h, kv, svc, roomRows, prefs0, rm0, readings, extras, invoices, invLines0, prevInv, vehR, pmAux0, vac0] = await readAll([
     { sql: "SELECT id, name, address FROM houses WHERE id=?", args: [houseId] },
     { sql: "SELECT key, value FROM house_settings WHERE house_id=?", args: [houseId] },
     { sql: "SELECT id, name, type, price, room_id roomId FROM services WHERE house_id=? AND active=1 ORDER BY id", args: [houseId] },
@@ -51,7 +50,7 @@ export async function loadMonth(houseId: number, month: string): Promise<MonthDa
             FROM rooms r LEFT JOIN tenants t ON t.room_id=r.id AND t.active=1 WHERE r.house_id=? ORDER BY r.code`, args: [houseId] },
     { sql: "SELECT p.room_id, p.key, p.value FROM room_prefs p JOIN rooms r ON r.id=p.room_id WHERE r.house_id=?", args: [houseId] },
     { sql: "SELECT m.room_id, m.key, m.value FROM room_month m JOIN rooms r ON r.id=m.room_id WHERE m.month=? AND r.house_id=?", args: [month, houseId] },
-    { sql: "SELECT d.room_id, d.month, d.elec_old, d.elec_new, d.water_old, d.water_new FROM readings d JOIN rooms r ON r.id=d.room_id WHERE d.month IN (?,?) AND r.house_id=?", args: [month, pm, houseId] },
+    { sql: "SELECT d.room_id, d.month, d.elec_old, d.elec_new, d.water_old, d.water_new FROM readings d JOIN rooms r ON r.id=d.room_id WHERE (d.month=? OR d.month=(SELECT MAX(month) FROM readings WHERE room_id=d.room_id AND month<?)) AND r.house_id=?", args: [month, month, houseId] },
     { sql: "SELECT e.room_id, e.name, e.amount FROM extras e JOIN rooms r ON r.id=e.room_id WHERE e.month=? AND r.house_id=? ORDER BY e.id", args: [month, houseId] },
     { sql: `SELECT i.id, i.room_id, i.token, i.total, i.due_date, i.period_start, i.locked, i.state,
               COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id=i.id),0) paid
@@ -62,7 +61,8 @@ export async function loadMonth(houseId: number, month: string): Promise<MonthDa
             FROM invoices i JOIN rooms r ON r.id=i.room_id
             WHERE r.house_id=? AND i.month=(SELECT MAX(month) FROM invoices WHERE room_id=i.room_id AND month<?)`, args: [houseId, month] },
     { sql: "SELECT v.room_id, COUNT(*) c FROM vehicles v JOIN rooms r ON r.id=v.room_id WHERE r.house_id=? GROUP BY v.room_id", args: [houseId] },
-    { sql: "SELECT m.room_id, m.key, m.value FROM room_month m JOIN rooms r ON r.id=m.room_id WHERE m.month=? AND m.key='aux_new' AND r.house_id=?", args: [pm, houseId] },
+    { sql: "SELECT m.room_id, m.key, m.value FROM room_month m JOIN rooms r ON r.id=m.room_id WHERE m.key='aux_new' AND m.month=(SELECT MAX(month) FROM room_month WHERE room_id=m.room_id AND key='aux_new' AND month<?) AND r.house_id=?", args: [month, houseId] },
+    { sql: "SELECT m.room_id, m.value FROM room_month m JOIN rooms r ON r.id=m.room_id WHERE m.key='vacant' AND m.month<=? AND r.house_id=? ORDER BY m.month", args: [month, houseId] },
   ]);
   const settings = mergeSettings(h[0] as House | undefined, kv as { key: string; value: string }[]);
   const services = svc as { id: number; name: string; type: "room" | "person" | "vehicle"; price: number; roomId: number | null }[];
@@ -97,7 +97,7 @@ export async function loadMonth(houseId: number, month: string): Promise<MonthDa
     const pf = new Map(by(prefs, r.id).map((x) => [x.key, x.value]));
     const mo = new Map(by(rm, r.id).map((x) => [x.key, x.value]));
     const cur = readingsT.find((x) => x.room_id === r.id && x.month === month);
-    const prev = readingsT.find((x) => x.room_id === r.id && x.month === pm);
+    const prev = readingsT.find((x) => x.room_id === r.id && x.month < month);
     const inv = invoicesT.find((x) => x.room_id === r.id);
     const pi = prevInvT.find((x) => x.room_id === r.id);
     const num = (v: string | undefined) => (v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -112,6 +112,8 @@ export async function loadMonth(houseId: number, month: string): Promise<MonthDa
     });
 
     const people = Math.max(1, Math.round(num(mo.get("people")) ?? r.people ?? 1));
+    // Trạng thái trống = lần đánh dấu gần nhất tính đến tháng này
+    const isVacant = (vac0 as unknown as KV[]).filter((x) => x.room_id === r.id).at(-1)?.value === "1";
     const debtAuto = pi ? Math.max(0, pi.total - pi.paid) : 0;
     // Kỳ thuê: tự nối tiếp từ hạn của kỳ trước; chưa có kỳ trước thì lấy ngày "hạn đóng" của phòng trong tháng này
     const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
@@ -145,7 +147,7 @@ export async function loadMonth(houseId: number, month: string): Promise<MonthDa
       extras: by(extrasT, r.id).map((x) => ({ name: x.name, amount: x.amount })),
       discount: num(mo.get("discount")) ?? 0,
       debt: Math.round(num(mo.get("debt")) ?? debtAuto),
-      periodStart, periodEnd,
+      periodStart, periodEnd, vacant: isVacant,
     };
     out.rooms.push({
       id: r.id, code: r.code, rent: r.rent, dueDay: r.due_day, note: r.note ?? "", monthNote: mo.get("note") ?? "", sentAt: mo.get("sent_at") ?? "",
